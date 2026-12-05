@@ -44,6 +44,7 @@ const Settings = {
       auditors: s.auditors || [],
       lastAuditor: s.lastAuditor || '',
       dueSoonDays: s.dueSoonDays ?? 30,
+      theme: ['light', 'dark'].includes(s.theme) ? s.theme : 'auto', // auto = follow the phone
       rules,
       lastGauges: s.lastGauges || {},
       gaugeTypes: s.gaugeTypes || {},

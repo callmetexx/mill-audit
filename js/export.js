@@ -168,7 +168,15 @@ async function buildPdf(A, S) {
 
   if (wo.special?.length) {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
-    doc.text(`WO special instructions: ${wo.special.join(' | ')}`, M, doc.lastAutoTable.finalY + 16, { maxWidth: W - 2 * M });
+    // A paragraph can be long: wrap it and continue on a new page if it runs off the bottom
+    const lines = doc.splitTextToSize(`WO special instructions: ${wo.special.join(' | ')}`, W - 2 * M);
+    const pageH = doc.internal.pageSize.getHeight();
+    let ty = doc.lastAutoTable.finalY + 16;
+    for (const ln of lines) {
+      if (ty > pageH - 40) { doc.addPage(); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); ty = 50; }
+      doc.text(ln, M, ty);
+      ty += 11;
+    }
   }
 
   // Details per station

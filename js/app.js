@@ -5,6 +5,16 @@ let A = null; // current audit
 let view = { name: 'home' };
 const $app = document.getElementById('app');
 
+// Light / dark: "auto" follows the phone's setting and switches live when the phone does.
+const darkQuery = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+function applyTheme() {
+  const dark = S.theme === 'dark' || (S.theme !== 'light' && !!darkQuery?.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0b0e11' : '#1f2933');
+}
+applyTheme();
+darkQuery?.addEventListener?.('change', applyTheme);
+
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const fmtTime = iso => iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -139,6 +149,15 @@ function topbar(title, back) {
   return `<header class="top">${back ? `<button class="iconbtn" data-act="home" aria-label="Back">‹</button>` : `<span class="logo">◎</span>`}<h1>${esc(title)}</h1>${!back ? `<button class="iconbtn" data-act="settings" aria-label="Settings">⚙</button>` : '<span style="width:44px"></span>'}</header>`;
 }
 
+// WO special instructions. Short lines always show in full; a long paragraph shows its
+// first few lines with a "Show all" toggle so it doesn't push the stations off screen.
+function specialHtml(list) {
+  if (!list?.length) return '';
+  return `<div class="special">${list.map(s => s.length <= 160
+    ? `<p>⚠ ${esc(s)}</p>`
+    : `<details class="long"><summary><span class="sptxt">⚠ ${esc(s)}</span><span class="more"></span></summary></details>`).join('')}</div>`;
+}
+
 function renderHome() {
   const wo = A.wo;
   const auditorOpts = S.auditors.map(n => `<option ${n === A.auditor ? 'selected' : ''}>${esc(n)}</option>`).join('');
@@ -162,7 +181,7 @@ function renderHome() {
         <div class="wo">
           <div class="wo-main"><b>WO ${esc(wo.number || '—')}</b> · ${esc(wo.size || '')} · ${esc(wo.wall || '')} wall · ${esc(wo.grade || '')}</div>
           <div class="muted">${esc(wo.spec || '')} · <b>${esc(MAT_TYPES[A.matType] || 'Material type not set')}</b> · ${wo.beveled ? 'Beveled' : 'Plain end'}</div>
-          ${wo.special?.length ? `<div class="special">⚠ ${wo.special.map(esc).join('<br>⚠ ')}</div>` : ''}
+          ${specialHtml(wo.special)}
         </div>
         <div class="btnrow"><button class="btn" data-act="woReview">View details</button><label class="btn">Load another WO<input type="file" accept="application/pdf" data-act="woFile" hidden></label></div>
         ${A.wos.length > 1 ? `<div class="muted small">WOs this shift: ${A.wos.map(w => esc(w.number)).join(', ')}</div>` : ''}
@@ -335,6 +354,10 @@ function renderSettings() {
       <h2>Auditors</h2>
       ${S.auditors.map((n, i) => `<div class="listrow"><span>${esc(n)}</span><button class="link" data-act="delAuditor" data-i="${i}">remove</button></div>`).join('') || '<p class="muted small">No names yet.</p>'}
       <div class="btnrow"><input type="text" id="newAuditor" placeholder="Name"><button class="btn" data-act="addAuditor">Add</button></div>
+    </section>
+    <section class="card">
+      <h2>Appearance</h2>
+      <div class="seg">${[['auto', 'Match phone'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button data-act="theme" data-v="${v}" class="${S.theme === v ? 'on' : ''}">${l}</button>`).join('')}</div>
     </section>
     <section class="card">
       <h2>Gauges</h2>
@@ -574,6 +597,7 @@ document.addEventListener('click', async e => {
     case 'open': view = { name: 'station', sid }; render(); break;
     case 'closeModal': closeModal(); break;
     case 'shift': A.shift = el.dataset.v; save(); rerender(); break;
+    case 'theme': S.theme = el.dataset.v; saveSettings(); applyTheme(); rerender(); break;
     case 'answer': {
       const a = (s.q[el.dataset.id] ||= {});
       a.v = a.v === el.dataset.v ? undefined : el.dataset.v;
@@ -739,9 +763,9 @@ async function doExport({ thenNew = false } = {}) {
     return;
   }
   const canShare = !!(navigator.canShare && navigator.canShare({ files }));
-  const zipName = files[0].name.replace(/\.pdf$/i, '') + '.zip';
+  // Build the zip now, not on tap: iPhones only open the share menu straight after a tap
   let zip = null;
-  const getZip = async () => (zip ||= await makeZip(files, zipName));
+  try { zip = await makeZip(files, files[0].name.replace(/\.pdf$/i, '') + '.zip'); } catch (e) { zip = null; }
   const download = f => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(f); a.download = f.name; a.click();
@@ -769,8 +793,8 @@ async function doExport({ thenNew = false } = {}) {
       <button class="btn" data-act="closeModal">${thenNew ? 'Cancel' : 'Close'}</button>
     </div>`;
   m.querySelector('#zipBtn').onclick = async () => {
-    let z;
-    try { z = await getZip(); } catch (e) { toast('Could not create the zip'); return; }
+    const z = zip;
+    if (!z) { toast('Could not create the zip; save the two files instead'); return; }
     if (navigator.canShare && navigator.canShare({ files: [z] })) {
       try { await navigator.share({ files: [z] }); markSaved(); toast('Saved'); }
       catch (e) { if (e.name !== 'AbortError') { download(z); markSaved(); toast('Downloaded to your phone'); } }

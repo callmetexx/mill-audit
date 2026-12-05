@@ -152,12 +152,34 @@ function parseWorkOrder(items) {
     const cand = items
       .filter(i => i !== sp && i.y <= sp.y + h * 0.3 && i.y > sigTop)
       .sort((a, b) => b.y - a.y || a.x - b.x);
-    const out = [];
+    // 1) group pieces of text into printed lines
+    const lines = [];
     let lastY = sp.y;
     for (const i of cand) {
       if (lastY - i.y > h * 2.6) break;
-      out.push(i.s);
+      const ln = lines[lines.length - 1];
+      if (ln && sameLine(ln, i)) ln.parts.push(i);
+      else lines.push({ y: i.y, parts: [i] });
       lastY = i.y;
+    }
+    // words on one line can sit at slightly different heights: put them in left-to-right order
+    for (const ln of lines) {
+      ln.parts.sort((a, b) => a.x - b.x);
+      ln.s = ln.parts.map(p => p.s).join(' ');
+      ln.r = Math.max(...ln.parts.map(p => p.x + (p.w || 0)));
+    }
+    // 2) join lines that wrap inside one paragraph, so a paragraph reads as one item.
+    // A line continues the one above when that one didn't end a sentence and either
+    // ran close to the right edge (it wrapped) or the new line starts lowercase.
+    const pageRight = Math.max(...items.map(i => i.x + (i.w || 0)));
+    const fullAt = sp.x + (pageRight - sp.x) * 0.6;
+    const out = [];
+    let prev = null;
+    for (const ln of lines) {
+      const cont = prev && !/[.!?:]$/.test(prev.s) && !/^([-•*]|\d+[.)])\s/.test(ln.s) && (prev.r >= fullAt || /^[a-z]/.test(ln.s));
+      if (cont) out[out.length - 1] += ' ' + ln.s;
+      else out.push(ln.s);
+      prev = ln;
     }
     wo.special = out;
   }

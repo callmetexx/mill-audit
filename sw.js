@@ -16,7 +16,8 @@ self.addEventListener('fetch', e => {
   const own = new URL(req.url).origin === self.location.origin;
   e.respondWith(
     (own ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req)).then(r => {
-      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {}); }
+      // 'opaque' = the PDF/Excel/OCR tools from the code site; their status is hidden but they're fine to keep for offline
+      if (r.ok || r.type === 'opaque') { const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {}); }
       return r;
     }).catch(() => caches.match(req, { ignoreSearch: own }))
   );
