@@ -225,10 +225,10 @@ async function buildPdf(A, S) {
   }
 
   // Photos
-  // Finding photos are already in the Findings table; this page has station notes photos and gauge stickers
+  // Finding photos are already in the Findings table; this page has only station photos.
+  // Gauge sticker photos are left out: their details are on the Gauges page.
   const photoList = [];
   for (const station of STATIONS) for (const p of A.stations[station.id]?.photos || []) if (A.photos[p.id]) photoList.push({ src: A.photos[p.id], cap: `${station.name}: ${p.cap || 'station photo'}` });
-  for (const station of STATIONS) for (const g of A.stations[station.id]?.gauges || []) if (g.photo && A.photos[g.photo]) photoList.push({ src: A.photos[g.photo], cap: `${station.name}: gauge S/N ${g.serial}` });
   if (photoList.length) {
     doc.addPage();
     doc.setFont('helvetica', 'bold'); doc.setFontSize(14);
