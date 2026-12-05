@@ -739,6 +739,14 @@ async function doExport({ thenNew = false } = {}) {
     return;
   }
   const canShare = !!(navigator.canShare && navigator.canShare({ files }));
+  const zipName = files[0].name.replace(/\.pdf$/i, '') + '.zip';
+  let zip = null;
+  const getZip = async () => (zip ||= await makeZip(files, zipName));
+  const download = f => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
   const markSaved = () => {
     A.savedAt = new Date().toISOString(); save(false);
     const nb = m.querySelector('#newBtn');
@@ -747,28 +755,34 @@ async function doExport({ thenNew = false } = {}) {
   m.querySelector('.sheet').innerHTML = `
     <h2>${thenNew ? 'Save this audit first' : 'Report ready'}</h2>
     <p class="small">${files.map(f => `📄 ${esc(f.name)}`).join('<br>')}</p>
-    ${canShare
-      ? `<p class="muted small"><b>Save to your phone:</b> tap Save / Share, then pick <b>Save to Files</b> (iPhone) or <b>Files</b> / <b>Drive</b> (Android).<br><b>SharePoint:</b> same button, pick SharePoint or OneDrive.</p>`
-      : `<p class="muted small">Tap Download to save both files to your phone's Downloads folder (in the Files app).</p>`}
+    <p class="muted small"><b>Save as folder</b> puts both files in one zip${canShare ? ' (pick <b>Save to Files</b>)' : ''}. Tap the zip in the Files app and it opens into a folder with the PDF and Excel inside.</p>
     <div class="btnrow">
-      ${canShare ? `<button class="btn primary" id="shareBtn">📁 Save / Share</button>` : ''}
-      <button class="btn ${canShare ? '' : 'primary'}" id="dlBtn">⬇ Download</button>
+      <button class="btn primary" id="zipBtn">🗂 Save as folder (.zip)</button>
+    </div>
+    <p class="muted small" style="margin-top:12px">Or save the two files separately:</p>
+    <div class="btnrow">
+      ${canShare ? `<button class="btn" id="shareBtn">📁 Save / Share</button>` : ''}
+      <button class="btn" id="dlBtn">⬇ Download</button>
     </div>
     <div class="btnrow">
       ${thenNew ? `<button class="btn danger-outline" id="newBtn">Start new audit</button>` : ''}
       <button class="btn" data-act="closeModal">${thenNew ? 'Cancel' : 'Close'}</button>
     </div>`;
+  m.querySelector('#zipBtn').onclick = async () => {
+    let z;
+    try { z = await getZip(); } catch (e) { toast('Could not create the zip'); return; }
+    if (navigator.canShare && navigator.canShare({ files: [z] })) {
+      try { await navigator.share({ files: [z] }); markSaved(); toast('Saved'); }
+      catch (e) { if (e.name !== 'AbortError') { download(z); markSaved(); toast('Downloaded to your phone'); } }
+    } else { download(z); markSaved(); toast('Downloaded to your phone'); }
+  };
   const sb = m.querySelector('#shareBtn');
   if (sb) sb.onclick = async () => {
-    try { await navigator.share({ files, title: files[0].name }); markSaved(); toast('Saved'); }
+    try { await navigator.share({ files }) /* no title/text: iPhone saves those as an extra .txt */; markSaved(); toast('Saved'); }
     catch (e) { if (e.name !== 'AbortError') toast('Could not open the share menu; try Download'); }
   };
   m.querySelector('#dlBtn').onclick = () => {
-    files.forEach(f => {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(f); a.download = f.name; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    });
+    files.forEach(download);
     markSaved();
     toast('Downloaded to your phone');
   };
