@@ -1,15 +1,23 @@
 // Caches the app files so it opens quickly; always tries the network first for fresh updates.
-const CACHE = 'mill-audit-v1';
+// App files are re-checked with GitHub on every open (cache: 'no-cache'), so a new upload
+// shows up the next time the app is opened instead of after GitHub's 10-minute cache.
+const CACHE = 'mill-audit-v2';
 const FILES = ['./', 'index.html', 'app.css', 'js/config.js', 'js/store.js', 'js/wo.js', 'js/ocr.js', 'js/export.js', 'js/app.js', 'manifest.json', 'icon.svg'];
-self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))));
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))));
+self.addEventListener('install', e => {
+  self.skipWaiting(); // take over right away instead of waiting for every tab to close
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'no-cache' })))).catch(() => {}));
+});
+self.addEventListener('activate', e => e.waitUntil(
+  caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())
+));
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const own = new URL(req.url).origin === self.location.origin;
   e.respondWith(
-    fetch(e.request).then(r => {
-      const copy = r.clone();
-      caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {});
+    (own ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(req)).then(r => {
+      if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {}); }
       return r;
-    }).catch(() => caches.match(e.request))
+    }).catch(() => caches.match(req, { ignoreSearch: own }))
   );
 });
