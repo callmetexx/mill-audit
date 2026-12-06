@@ -50,9 +50,7 @@ function cropCanvas(src, box, scale, blur = false) {
   c.height = Math.max(8, Math.round(box.h * scale));
   const ctx = c.getContext('2d');
   ctx.imageSmoothingQuality = 'high';
-  if (blur) ctx.filter = `blur(${Math.max(0.6, scale * 0.8).toFixed(2)}px)`;
   ctx.drawImage(src, box.x, box.y, box.w, box.h, 0, 0, c.width, c.height);
-  ctx.filter = 'none';
   const d = ctx.getImageData(0, 0, c.width, c.height), p = d.data;
   const hist = new Uint32Array(256);
   for (let i = 0; i < p.length; i += 4) hist[p[i]]++;
@@ -60,11 +58,30 @@ function cropCanvas(src, box, scale, blur = false) {
   for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc <= n * 0.03) lo = v; if (acc <= n * 0.97) hi = v; }
   const rg = Math.max(1, hi - lo);
   for (let i = 0; i < p.length; i += 4) p[i] = p[i + 1] = p[i + 2] = Math.max(0, Math.min(255, ((p[i] - lo) * 255) / rg));
+  // Slight softening joins the dots of dot-printed digits (a 9's loop closes, so it isn't read as 5).
+  // Done by hand: iPhone Safari ignores canvas blur filters.
+  if (blur) boxBlur(p, c.width, c.height, 1);
   ctx.putImageData(d, 0, 0);
   return c;
 }
 
-const LABEL_RE = /g.ge|t[yv]pe|numb|n[uo]mber|ca[l1]ib|da[tl1]e|last|\bdu[eo]\b|s\s*\/\s*n|dofu/i;
+// Box blur of a gray RGBA buffer (red channel holds the gray value), radius r, rows then columns
+function boxBlur(p, W, H, r) {
+  const g = new Float32Array(W * H), t = new Float32Array(W * H);
+  for (let j = 0; j < W * H; j++) g[j] = p[j * 4];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let s = 0, n = 0;
+    for (let k = Math.max(0, x - r); k <= Math.min(W - 1, x + r); k++) { s += g[y * W + k]; n++; }
+    t[y * W + x] = s / n;
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let s = 0, n = 0;
+    for (let k = Math.max(0, y - r); k <= Math.min(H - 1, y + r); k++) { s += t[k * W + x]; n++; }
+    const j = (y * W + x) * 4; p[j] = p[j + 1] = p[j + 2] = s / n;
+  }
+}
+
+const LABEL_RE =/g.ge|t[yv]pe|numb|n[uo]mber|ca[l1]ib|da[tl1]e|last|\bdu[eo]\b|s\s*\/\s*n|dofu/i;
 const median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
 
 // The reader is set up once and reused
@@ -125,26 +142,26 @@ async function readSticker(dataUrl, onProgress) {
     Math.max(...L.map(b => b.x1)) * k + 8 * wh, Math.max(...L.map(b => b.y1)) * k + 2.5 * wh);
   // A few sizes (and one slightly blurred): different sizes get different characters wrong,
   // so the right value is the one most of them agree on
-  const BLOCK = [{ th: 34 }, { th: 48 }, { th: 60 }, { th: 44, blur: true }];
+  const BLOCK = [{ th: 34 }, { th: 48 }, { th: 40, blur: true }];
   let lineSrc = null;
   for (let i = 0; i < BLOCK.length; i++) {
-    say(25 + i * 10, '');
+    say(20 + i * 6, '');
     const sc = BLOCK[i].th / wh;
     const d = await ocrRead(cropCanvas(big, block, sc, BLOCK[i].blur), '6');
     vote(d.text);
     if (BLOCK[i].th === 48) lineSrc = { d, sc };
   }
 
-  // 3. Each line on its own, unless the reads above already clearly agree
-  if (!settled(votes)) {
-    const rows = lineSrc.d.lines.filter(l => /\w{2}/.test(l.text) && LABEL_RE.test(l.text));
-    for (let i = 0; i < rows.length; i++) {
-      const b = rows[i].bbox, sc = lineSrc.sc, h = (b.y1 - b.y0) / sc;
-      const box = clampBox(block.x + b.x0 / sc - h, block.y + b.y0 / sc - h * 0.2, block.x + b.x1 / sc + h * 2, block.y + b.y1 / sc + h * 0.2);
-      for (const [j, v] of [{ th: 34 }, { th: 44, blur: true }].entries()) {
-        say(65 + ((i + j / 2) / rows.length) * 33, '');
-        vote((await ocrRead(cropCanvas(big, box, v.th / wh, v.blur), '7')).text);
-      }
+  // 3. Each line on its own at several sizes. Dot-printed digits (9 vs 5, 0 vs 8) come out
+  // differently at each size; reading the line many ways lets the right digit win the vote.
+  const rows = lineSrc.d.lines.filter(l => /\w{2}/.test(l.text) && LABEL_RE.test(l.text));
+  const LINE = [{ th: 28 }, { th: 40 }, { th: 22, blur: true }, { th: 28, blur: true }, { th: 34, blur: true }, { th: 40, blur: true }, { th: 48, blur: true }];
+  for (let i = 0; i < rows.length; i++) {
+    const b = rows[i].bbox, sc = lineSrc.sc, h = (b.y1 - b.y0) / sc;
+    const box = clampBox(block.x + b.x0 / sc - h, block.y + b.y0 / sc - h * 0.2, block.x + b.x1 / sc + h * 2, block.y + b.y1 / sc + h * 0.2);
+    for (const [j, v] of LINE.entries()) {
+      say(45 + ((i + j / LINE.length) / rows.length) * 54, '');
+      vote((await ocrRead(cropCanvas(big, box, v.th / wh, v.blur), '7')).text);
     }
   }
 
@@ -164,14 +181,6 @@ function typeFrom(t) {
     if (GAUGE_TYPES.includes(s)) return s;
   }
   return t;
-}
-
-// Every field has a clear winner (enough agreeing reads, well ahead of the next value)
-function settled(votes) {
-  return ['type', 'serial', 'calDate', 'due'].every(k => {
-    const v = Object.values(votes[k]).sort((a, b) => b - a);
-    return v[0] >= 2.5 && v[0] >= 2 * (v[1] || 0);
-  });
 }
 
 // Most-agreed value per field, skipping values that can't be right
@@ -214,8 +223,9 @@ function pickVotes(votes) {
   return { type: pick(votes.type), serial: pick(votes.serial), calDate, dofu: pick(votes.dofu), due };
 }
 
-// Month/day separator may be lost in the photo ("1113/2027"), so it is optional
-const DATE_RE = /(\d{1,2})\s*[\/\-.,]?\s*(\d{1,2})\s*[\/\-.]\s*(\d{4}|\d{2}\b)/;
+// A lost month/day slash ("1113/2027") is handled by repairDate, only when the split is certain:
+// guessing here turned "11/2026" (day lost) into January 1st
+const DATE_RE = /(\d{1,2})\s*[\/\-.,]\s*(\d{1,2})\s*[\/\-.]\s*(\d{4}|\d{2}\b)/;
 
 // "2926" -> "2026": the 0 in the year read as another digit (years on stickers are 20xx)
 const fixYear = y => (y.length === 2 ? '20' + y : /^2[1-9]\d\d$/.test(y) ? '20' + y.slice(2) : y);
@@ -223,6 +233,7 @@ const fixYear = y => (y.length === 2 ? '20' + y : /^2[1-9]\d\d$/.test(y) ? '20' 
 function toIsoDate(m) {
   if (!m) return '';
   let [, mo, d, y] = m;
+  if (y === '20') return ''; // "11/3/20…" is a year cut short, not 2020
   y = fixYear(y);
   mo = +mo; d = +d;
   if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
@@ -346,7 +357,8 @@ function parseSticker(text) {
   // Serial with its label lost (scattered text): one long number that isn't part of a date
   if (!out.serial && anyLabel) {
     const noDates = t.replace(new RegExp(DATE_RE, 'g'), ' ');
-    const cands = [...new Set(noDates.match(/\b[A-Z]?\d{6,}\b/g) || [])];
+    // (not a date that lost its slashes, like "1132026")
+    const cands = [...new Set(noDates.match(/\b[A-Z]?\d{6,}\b/g) || [])].filter(c => !/^\d{1,4}20[1-4]\d$/.test(c));
     if (cands.length === 1) out.serial = cands[0];
   }
 
