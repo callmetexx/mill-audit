@@ -339,6 +339,7 @@ function renderGauges(station, s) {
     }).join('') || '<p class="muted small">No gauges added yet.</p>'}
     <div class="btnrow">
       <label class="btn primary">📷 Scan sticker<input type="file" accept="image/*" capture="environment" data-act="gScan" data-sid="${station.id}" hidden></label>
+      <label class="btn">🖼 Scan saved photo<input type="file" accept="image/*" data-act="gScan" data-sid="${station.id}" hidden></label>
       <button class="btn" data-act="gManual" data-sid="${station.id}">+ Enter manually</button>
     </div>
     <p class="muted small">Tip: get close so the sticker fills most of the photo, straight on, no glare.</p>
@@ -529,27 +530,30 @@ function showGaugeEditor(sid, idx, preset) {
 }
 
 async function scanGauge(sid, file) {
-  const dataUrl = await fileToDataUrl(file, 1800, 0.85);
+  const dataUrl = await fileToDataUrl(file, 2400, 0.9); // full detail for reading; only a small copy is kept
   const pid = uid();
   A.photos[pid] = await shrinkDataUrl(dataUrl, 700, 0.7);
   const m = showGaugeEditor(sid, null, { photo: pid });
   const status = m.querySelector('#ocrStatus');
-  status.innerHTML = `<div class="hint">Reading sticker… <span id="ocrPct">0</span>%</div>`;
+  status.innerHTML = `<div class="hint">Reading sticker… <span id="ocrPct">0</span>%<span id="ocrTry"></span></div>`;
   try {
-    const r = await readSticker(dataUrl, p => { const el = m.querySelector('#ocrPct'); if (el) el.textContent = p; });
+    const r = await readSticker(dataUrl, (p, msg) => {
+      const el = m.querySelector('#ocrPct'); if (el) el.textContent = p;
+      const tr = m.querySelector('#ocrTry'); if (tr) tr.textContent = msg ? ` (${msg})` : '';
+    });
     if (!document.body.contains(m)) return;
     const set = (id, v) => { const el = m.querySelector(id); if (v && el && !el.value) el.value = v; };
     const known = Object.keys(S.gaugeTypes);
     const snap = matchKnownSerial(r.serial, known);
     set('#gSerial', snap.serial); set('#gCal', r.calDate); set('#gDofu', r.dofu); set('#gDue', r.due);
-    const t = S.gaugeTypes[snap.serial];
-    if (t) set('#gType', t);
+    // Type: the one saved for this serial, else what the sticker says, snapped to the closest known type
+    set('#gType', S.gaugeTypes[snap.serial] || snapType(r.type, Object.values(S.gaugeTypes)));
     m.querySelector('#gDue').oninput();
     const found = [r.serial, r.calDate, r.due].filter(Boolean).length;
     const snapMsg = snap.matched ? `<div class="hint">Serial read as ${esc(snap.read)}; matched to known gauge <b>${esc(snap.serial)}</b>.</div>` : '';
     status.innerHTML = snapMsg + (found === 3
       ? `<div class="hint good">Read from photo. Check each value against the sticker (watch 1/I, 0/O, 6/8), then confirm.</div>`
-      : `<div class="flag">Could only read ${found} of 3 key values. Fill in the rest, or retake the photo closer, straight on, with the sticker filling the frame.</div>`);
+      : `<div class="flag">Could only read ${found} of 3 key values. Fill in the rest, or retake the photo closer and straight on, with the sticker filling most of the frame.</div>`);
   } catch (e) {
     status.innerHTML = `<div class="flag">Could not read the sticker (${esc(e.message)}). Enter the values by hand.</div>`;
   }
